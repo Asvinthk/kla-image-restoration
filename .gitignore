@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Data - large files not pushed (GitHub 100MB limit)
+submission.csv
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.bin
+data/
+dataset/
+processed_pt/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
