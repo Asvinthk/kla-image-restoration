@@ -14,7 +14,6 @@ submission.csv
 *.bin
 data/
 dataset/
-processed_pt/
 
 # OS
 .DS_Store

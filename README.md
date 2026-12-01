@@ -1,66 +1,53 @@
-# KLA — ECG Image Restoration & Signal Recovery (Hybrid Mamba-CNN)
+# KLA Image Restoration â€” RestormerSR (Denoising + 2x Super-Resolution)
 
-> Competition project: restore degraded ECG images and reconstruct 12-lead signals. Hybrid **Mamba + CNN + YOLO** pipeline with per-lead signal metrics.
+> Competition project for **KLA AI Hack x IIT-H 2026**: restore noisy, low-resolution grayscale images (`128x128`) into clean high-resolution outputs (`256x256`) using an adapted **Restormer** backbone with an HR residual refinement head.
 
-**Stack:** PyTorch 2.10 · Mamba-SSM 2.3.2 (bidirectional) · YOLO · CUDA 13 · Accelerate
+**Stack:** PyTorch Â· Official Restormer (`swz30/Restormer`) Â· Hugging Face Accelerate (2x T4, fp16) Â· Einops
 
 ---
 
-## Why this stands out
+## Overview
 
-- **Hybrid architecture:** \Hybrid_MC_Model\ (\hybrid-mc-model-fixed.ipynb\) combines local Conv2d context + bidirectional Mamba over width (\BiDir_Mamba\, \DeepHybridBlock\) for 12-lead signal recovery.
-- **Detection-guided cropping:** YOLO (\est.pt\) detects 12 lead regions per image ? normalized boxes ? per-lead signal extraction.
-- **Kaggle-ready:** pinned Torch/CUDA/mamba wheels (see notebook cell 1), handles \processed_pt/*.pt\ datasets, 30-epoch CosineAnnealing training with MSE+grad+correlation loss.
-- **Evaluation:** per-lead Pearson correlation, SNR, PSNR, beat-time error; visualization of GT vs pred per lead.
+- **Pretrained backbone:** Loads the official [swz30/Restormer](https://github.com/swz30/Restormer) architecture (`dim=48`, `num_blocks=[4, 6, 6, 8]`, `heads=[1, 2, 4, 8]`, `BiasFree` LayerNorm) warm-started from Gaussian grayscale blind denoising weights.
+- **2x HR adaptation (`RestormerSR`):** Separates LR feature restoration from HR reconstruction â€” bilinear/ICNR PixelShuffle 2x upsampling + ESRGAN-style RRDB refinement + learnable residual gate (`gamma`) added to a bicubic baseline (`output = bicubic(input) + gamma * correction`).
+- **Training recipe:** Progressive LR patch curriculum (`32 -> 48 -> 64 -> 96 -> 128` with batch sizes `16 -> 12 -> 8 -> 6 -> 4`), `1.0 * Charbonnier + 0.02 * FFT` loss, AdamW (`lr=3e-4`), 35 epochs, `fp16` DDP via `accelerate`, EMA evaluation, and top-k SWA checkpoint averaging.
+- **Inference:** Full-image forward pass (with Gaussian-weighted overlap tiling fallback for larger inputs) and optional 8-way geometric Test-Time Augmentation (TTA).
 
 ## Files
 
 | File | Role |
 |---|---|
-| \hybrid-mc-model-fixed.ipynb\ | **Main** — fixed dataset + Hybrid_MC_Model + training loop |
-| \hybrid-mc-model.ipynb\ | Earlier variant |
-| \kla-model (15).ipynb\ | Experiment log |
-| \ugment_team_deck.py\ | Augments \	eam_image_restoration_report.pptx\ |
-| \uild_restormer_report.js\ | Generates Restormer report deck |
-| \	eam_image_restoration_report.pptx\ / \output.pptx\ | Team presentation |
-| \submission_sample.csv\ | 5-line preview of \submission.csv\ (full 133 MB excluded — see .gitignore) |
+| `kla-model (15).ipynb` | **Main** â€” RestormerSR training, validation, TTA, and submission generation |
+| `build_restormer_report.js` | Generates the RestormerSR presentation deck (`pptxgenjs`) |
+| `augment_team_deck.py` | Integrates RestormerSR slides into the team report deck |
+| `team_image_restoration_report.pptx` / `output.pptx` | Team presentation decks |
+| `submission_sample.csv` | 5-line preview of `submission.csv` (`id,npy_base64` for `256x256` float32 arrays) |
+| `requirements.txt` | Python dependencies for notebook & deck scripts |
 
 ## Quick start
 
-\\\ash
-# Kaggle: run cells top-to-bottom on T4 ×2 with internet enabled
+```bash
+# Kaggle: run kla-model (15).ipynb top-to-bottom on 2x T4 GPU with internet enabled
 # Local:
 pip install -r requirements.txt
-# download dataset: processed_pt/*.pt + YOLO best.pt -> place per notebook paths
-jupyter lab hybrid-mc-model-fixed.ipynb
-\\\
+jupyter lab "kla-model (15).ipynb"
+```
 
-> **Data:** \processed_pt/*.pt\ (3980 samples) and \est.pt\ are not committed (see \.gitignore\). See \submission_sample.csv\ for output format. Full \submission.csv\ (139M rows) exceeds GitHub's 100 MB limit — excluded intentionally.
+> **Note:** Paired `.npy` datasets, model checkpoints (`*.pt`, `*.pth`), and the full `submission.csv` are excluded via `.gitignore`. See `submission_sample.csv` for the submission format.
 
-## Model sketch
+## Results (from notebook & team report)
 
-\\\
-Input: (B, 12, 3, H, W)  — 12 cropped lead images per ECG
-  ? DeepHybridBlock ×4: Conv2d residual + BiDir_Mamba over (H*C) width tokens
-Output: (B, 12, T)  — 12 reconstructed signals
-Loss: 1.0*MSE + 0.2*grad_L1 + 0.07*correlation
-\\\
+| Model | Source | PSNR (dB) | SSIM |
+|---|---|---|---|
+| Bicubic | Notebook baseline | 22.9112 | 0.5568 |
+| NAFNetSR | Team reference deck | 26.39 | 0.7552 |
+| SCUNetSR | Team reference deck | 27.28 | 0.7826 |
+| **RestormerSR** | **Notebook (`kla-model (15).ipynb`)** | **27.8333** | **0.7647** |
 
-See notebook cells: \WidthPositionalEncoding\ ? \Temporal_former\ ? \HybridBlock\ ? \BiDir_Mamba\ ? \Hybrid_MC_Model\.
-
-## Results (from notebook logs)
-
-- Train Total 0.008 / Val 0.016 (MSE 0.002/0.008) on short test run.
-- Full 30-epoch run + metrics: see last cells (\plot_predictions\, \pearson_corr\, \snr_per_lead\, \psnr_per_lead\).
-
-## Resume bullet (copy-ready)
-
-> **KLA ECG Restoration** — Designed Hybrid Mamba-CNN that reconstructs 12-lead ECG signals from degraded images (YOLO-guided lead detection, bidirectional Mamba over width); trained with composite MSE/grad/correlation loss, evaluated via Pearson/SNR/PSNR.
+- Epoch 35 validation log: `27.96` PSNR / `0.7698` SSIM (`+4.9221 dB` PSNR and `+0.2079` SSIM over bicubic in the final baseline comparison).
 
 ## Reproducibility
 
-- Torch 2.10 / CUDA 13 wheels pinned in notebook cell 1 — don't \pip install mamba-ssm\ from PyPI (source build).
-- Seeds via \ccelerate.utils.set_seed\; \TORCH_DISTRIBUTED_DEBUG=DETAIL\ for multi-GPU debug.
-
----
-*Note: large artifacts (\submission.csv\, \*.pt\, \*.pth\) are gitignored — see \submission_sample.csv\ for format.*
+- Unclipped noisy LR `.npy` inputs are sanitized for `NaN`/`Inf` before entering the network; predictions are clamped to `[0, 1]` at output.
+- Spatial augmentations (flips/rotations) are applied consistently to paired LR and HR tensors.
+- During warm-up freeze, the backbone remains DDP-safe by setting `LR = 0` rather than toggling `requires_grad`.
